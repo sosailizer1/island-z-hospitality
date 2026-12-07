@@ -1,47 +1,179 @@
-import React from 'react'
-import { useEffect, useState } from 'react'
-import { Hotel, LogOut, Clock, XCircle, Loader2 } from 'lucide-react'
+import React, { useCallback, useEffect, useState } from 'react'
+import {
+  Hotel,
+  LogOut,
+  Clock,
+  XCircle,
+  Loader2,
+  Upload,
+  Check,
+  X,
+  FileText,
+  Trash2,
+  Plus,
+  BedDouble,
+  CalendarCheck,
+  Users,
+} from 'lucide-react'
 import { supabase } from './supabaseClient'
-import AuthForm from './components/AuthForm'
-import AdminView from './components/AdminView'
-import TeacherView from './components/TeacherView'
+
+const inputCls =
+  'w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-600'
+
+const STATUS_LABEL = {
+  pending: 'Σε αναμονή',
+  approved: 'Εγκεκριμένος',
+  rejected: 'Απορρίφθηκε',
+}
+
+const STATUS_CLS = {
+  pending: 'bg-amber-100 text-amber-800',
+  approved: 'bg-emerald-100 text-emerald-800',
+  rejected: 'bg-red-100 text-red-800',
+}
+
+// Περίοδος φιλοξενίας: 1 Νοεμβρίου – 30 Ιουνίου
+function seasonBounds(now = new Date()) {
+  const y = now.getFullYear()
+  const m = now.getMonth()
+  const startYear = m <= 5 ? y - 1 : y
+  return {
+    min: `${startYear}-11-01`,
+    max: `${startYear + 1}-06-30`,
+  }
+}
+
+function fmt(d) {
+  if (!d) return ''
+  return new Date(d).toLocaleDateString('el-GR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  })
+}
 
 export default function App() {
   const [session, setSession] = useState(null)
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [authError, setAuthError] = useState('')
 
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session))
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
-    return () => sub.subscription.unsubscribe()
+  const loadUser = useCallback(async (activeSession) => {
+    setAuthError('')
+    if (!activeSession?.user) {
+      setSession(null)
+      setProfile(null)
+      setLoading(false)
+      return
+    }
+
+    setSession(activeSession)
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', activeSession.user.id)
+      .single()
+
+    if (error) {
+      setAuthError(error.message)
+      setProfile(null)
+    } else {
+      setProfile(data)
+    }
+    setLoading(false)
   }, [])
 
   useEffect(() => {
-    if (!session) { setProfile(null); setLoading(false); return }
-    setLoading(true)
-    supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
-      .then(({ data }) => { setProfile(data); setLoading(false) })
-  }, [session])
+    supabase.auth.getSession().then(({ data }) => {
+      loadUser(data.session)
+    })
 
-  const logout = () => supabase.auth.signOut()
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      loadUser(nextSession)
+    })
+
+    return () => subscription.unsubscribe()
+  }, [loadUser])
+
+  async function signOut() {
+    await supabase.auth.signOut()
+    setSession(null)
+    setProfile(null)
+  }
 
   if (loading) {
-    return <div className="min-h-screen grid place-items-center text-slate-500"><Loader2 className="animate-spin" /></div>
+    return (
+      <div className="min-h-screen grid place-items-center bg-slate-50 text-slate-600">
+        <div className="flex items-center gap-2 text-sm">
+          <Loader2 size={18} className="animate-spin" /> Φόρτωση εφαρμογής...
+        </div>
+      </div>
+    )
   }
-  if (!session || !profile) return <AuthForm onDone={() => supabase.auth.getSession().then(({ data }) => setSession(data.session))} />
+
+  if (!session) {
+    return (
+      <AuthSection
+        onDone={() => {
+          setLoading(true)
+          supabase.auth.getSession().then(({ data }) => loadUser(data.session))
+        }}
+      />
+    )
+  }
+
+  if (authError) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-slate-50 p-4">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-lg p-6 space-y-4 text-center">
+          <p className="text-sm text-red-600">{authError}</p>
+          <button
+            onClick={signOut}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-slate-800 text-white rounded-md"
+          >
+            <LogOut size={16} /> Αποσύνδεση
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  if (!profile) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-slate-50 p-4">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-lg p-6 space-y-4 text-center">
+          <p className="text-sm text-slate-700">
+            Δεν βρέθηκε προφίλ χρήστη στη βάση δεδομένων.
+          </p>
+          <button
+            onClick={signOut}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-slate-800 text-white rounded-md"
+          >
+            <LogOut size={16} /> Αποσύνδεση
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800">
+    <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="bg-white border-b border-slate-200">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2 font-semibold text-sky-800">
-            <Hotel size={22} /> Φιλοξενία Εκπαιδευτικών
+        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 font-semibold text-sky-900">
+            <Hotel size={20} /> Φιλοξενία Εκπαιδευτικών · Island Z
           </div>
           <div className="flex items-center gap-3 text-sm">
-            <span className="hidden sm:inline text-slate-500">{profile.full_name}</span>
-            <button onClick={logout} className="flex items-center gap-1 text-slate-600 hover:text-slate-900">
-              <LogOut size={16} /> Αποσύνδεση
+            <span className="text-slate-600 hidden sm:inline">
+              {profile.full_name || session.user.email}
+            </span>
+            <button
+              onClick={signOut}
+              className="flex items-center gap-1 text-slate-700 hover:text-red-700 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50"
+            >
+              <LogOut size={15} /> Έξοδος
             </button>
           </div>
         </div>
@@ -49,27 +181,721 @@ export default function App() {
 
       <main className="max-w-5xl mx-auto px-4 py-6">
         {profile.role === 'admin' ? (
-          <AdminView />
-        ) : profile.status === 'approved' ? (
-          <TeacherView profile={profile} />
+          <AdminSection />
+        ) : profile.status === 'pending' ? (
+          <div className="bg-white border border-amber-200 rounded-lg p-6 text-center space-y-2 max-w-lg mx-auto">
+            <Clock className="mx-auto text-amber-600" size={28} />
+            <h2 className="font-semibold">Ο λογαριασμός σας είναι σε αναμονή</h2>
+            <p className="text-sm text-slate-600">
+              Η αίτηση και η βεβαίωσή σας βρίσκονται υπό έλεγχο από τον διαχειριστή.
+            </p>
+          </div>
         ) : profile.status === 'rejected' ? (
-          <Notice icon={<XCircle className="text-red-600" />} title="Η αίτησή σας απορρίφθηκε"
-            text="Επικοινωνήστε με τον όμιλο για περισσότερες πληροφορίες." />
+          <div className="bg-white border border-red-200 rounded-lg p-6 text-center space-y-2 max-w-lg mx-auto">
+            <XCircle className="mx-auto text-red-600" size={28} />
+            <h2 className="font-semibold">Η εγγραφή σας απορρίφθηκε</h2>
+            <p className="text-sm text-slate-600">
+              Επικοινωνήστε με τη διαχείριση για περισσότερες πληροφορίες.
+            </p>
+          </div>
         ) : (
-          <Notice icon={<Clock className="text-amber-600" />} title="Ο λογαριασμός σας αναμένει έγκριση"
-            text="Θα μπορείτε να δείτε και να κλείσετε δωμάτια μόλις ελεγχθεί η Βεβαίωση Ανάληψης Υπηρεσίας σας." />
+          <TeacherSection profile={profile} />
         )}
       </main>
     </div>
   )
 }
 
-function Notice({ icon, title, text }) {
+function AuthSection({ onDone }) {
+  const [mode, setMode] = useState('login')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [info, setInfo] = useState('')
+  const [f, setF] = useState({
+    email: '',
+    password: '',
+    full_name: '',
+    phone: '',
+    school: '',
+  })
+  const [file, setFile] = useState(null)
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+
+  async function submit(e) {
+    e.preventDefault()
+    setError('')
+    setInfo('')
+    setBusy(true)
+    try {
+      if (mode === 'login') {
+        const { error: loginErr } = await supabase.auth.signInWithPassword({
+          email: f.email,
+          password: f.password,
+        })
+        if (loginErr) throw loginErr
+        onDone()
+        return
+      }
+
+      if (!file) throw new Error('Ανεβάστε τη Βεβαίωση Ανάληψης Υπηρεσίας.')
+      if (file.size > 5 * 1024 * 1024) throw new Error('Το αρχείο ξεπερνά τα 5MB.')
+      if (!['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) {
+        throw new Error('Επιτρέπονται μόνο PDF, JPG ή PNG.')
+      }
+
+      const { data, error: signErr } = await supabase.auth.signUp({
+        email: f.email,
+        password: f.password,
+      })
+      if (signErr) throw signErr
+
+      if (!data.session) {
+        setInfo(
+          'Στάλθηκε email επιβεβαίωσης. Επιβεβαιώστε το email σας και κάντε σύνδεση.'
+        )
+        return
+      }
+
+      const uid = data.user.id
+      const cleanName = file.name.replace(/[^\w.-]/g, '_')
+      const path = `${uid}/${Date.now()}-${cleanName}`
+
+      const { error: upErr } = await supabase.storage
+        .from('documents')
+        .upload(path, file)
+      if (upErr) throw upErr
+
+      const { error: profErr } = await supabase.from('profiles').insert({
+        id: uid,
+        full_name: f.full_name,
+        phone: f.phone,
+        school: f.school,
+        role: 'teacher',
+        status: 'pending',
+        document_path: path,
+      })
+      if (profErr) throw profErr
+
+      onDone()
+    } catch (err) {
+      setError(err.message || 'Κάτι πήγε στραβά.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <div className="max-w-md mx-auto bg-white border border-slate-200 rounded-lg p-6 text-center">
-      <div className="flex justify-center mb-2">{icon}</div>
-      <h2 className="font-semibold mb-1">{title}</h2>
-      <p className="text-sm text-slate-600">{text}</p>
+    <div className="min-h-screen grid place-items-center bg-slate-50 px-4 py-8">
+      <form
+        onSubmit={submit}
+        className="w-full max-w-md bg-white border border-slate-200 rounded-lg p-6 space-y-3"
+      >
+        <div className="flex items-center gap-2 text-sky-800 font-semibold text-lg">
+          <Hotel size={22} /> Φιλοξενία Εκπαιδευτικών
+        </div>
+        <p className="text-sm text-slate-600">
+          {mode === 'login'
+            ? 'Συνδεθείτε στον λογαριασμό σας.'
+            : 'Δημιουργήστε λογαριασμό και ανεβάστε τη βεβαίωσή σας για έγκριση.'}
+        </p>
+
+        {mode === 'register' && (
+          <>
+            <input
+              className={inputCls}
+              placeholder="Ονοματεπώνυμο"
+              required
+              value={f.full_name}
+              onChange={set('full_name')}
+            />
+            <input
+              className={inputCls}
+              placeholder="Τηλέφωνο"
+              required
+              value={f.phone}
+              onChange={set('phone')}
+            />
+            <input
+              className={inputCls}
+              placeholder="Σχολείο υπηρεσίας"
+              required
+              value={f.school}
+              onChange={set('school')}
+            />
+          </>
+        )}
+
+        <input
+          className={inputCls}
+          type="email"
+          placeholder="Email"
+          required
+          value={f.email}
+          onChange={set('email')}
+        />
+        <input
+          className={inputCls}
+          type="password"
+          placeholder="Κωδικός (τουλάχιστον 6 χαρακτήρες)"
+          minLength={6}
+          required
+          value={f.password}
+          onChange={set('password')}
+        />
+
+        {mode === 'register' && (
+          <label className="flex items-center gap-2 border border-dashed border-slate-300 rounded-md px-3 py-3 text-sm text-slate-600 cursor-pointer hover:bg-slate-50">
+            <Upload size={16} />
+            <span className="truncate">
+              {file ? file.name : 'Βεβαίωση Ανάληψης Υπηρεσίας (PDF, JPG, PNG)'}
+            </span>
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              className="hidden"
+              onChange={(e) => setFile(e.target.files?.[0] || null)}
+            />
+          </label>
+        )}
+
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        {info && <p className="text-sm text-emerald-700">{info}</p>}
+
+        <button
+          disabled={busy}
+          className="w-full bg-sky-800 hover:bg-sky-900 text-white rounded-md py-2 text-sm font-medium flex justify-center items-center gap-2 disabled:opacity-60"
+        >
+          {busy && <Loader2 size={16} className="animate-spin" />}
+          {mode === 'login' ? 'Σύνδεση' : 'Εγγραφή'}
+        </button>
+
+        <button
+          type="button"
+          className="w-full text-sm text-sky-800 hover:underline"
+          onClick={() => {
+            setMode(mode === 'login' ? 'register' : 'login')
+            setError('')
+            setInfo('')
+          }}
+        >
+          {mode === 'login'
+            ? 'Δεν έχετε λογαριασμό; Εγγραφή'
+            : 'Έχετε λογαριασμό; Σύνδεση'}
+        </button>
+      </form>
+    </div>
+  )
+}
+
+function AdminSection() {
+  const [tab, setTab] = useState('teachers')
+
+  return (
+    <div>
+      <div className="flex gap-2 mb-4">
+        <button
+          onClick={() => setTab('teachers')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm ${
+            tab === 'teachers'
+              ? 'bg-sky-800 text-white'
+              : 'bg-white border border-slate-200 text-slate-700'
+          }`}
+        >
+          <Users size={16} /> Εγγραφές
+        </button>
+        <button
+          onClick={() => setTab('rooms')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm ${
+            tab === 'rooms'
+              ? 'bg-sky-800 text-white'
+              : 'bg-white border border-slate-200 text-slate-700'
+          }`}
+        >
+          <BedDouble size={16} /> Δωμάτια
+        </button>
+      </div>
+      {tab === 'teachers' ? <TeachersTab /> : <RoomsTab />}
+    </div>
+  )
+}
+
+function TeachersTab() {
+  const [rows, setRows] = useState([])
+  const [filter, setFilter] = useState('pending')
+  const [err, setErr] = useState('')
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('role', 'teacher')
+      .order('created_at', { ascending: false })
+    if (error) setErr(error.message)
+    else setRows(data || [])
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  async function setStatus(id, status) {
+    const { error } = await supabase
+      .from('profiles')
+      .update({ status })
+      .eq('id', id)
+    if (error) setErr(error.message)
+    else load()
+  }
+
+  async function openDoc(path) {
+    const { data, error } = await supabase.storage
+      .from('documents')
+      .createSignedUrl(path, 300)
+    if (error) setErr(error.message)
+    else window.open(data.signedUrl, '_blank')
+  }
+
+  const shown = rows.filter((r) => filter === 'all' || r.status === filter)
+
+  return (
+    <section>
+      <div className="flex gap-2 mb-3 text-sm flex-wrap">
+        {['pending', 'approved', 'rejected', 'all'].map((s) => (
+          <button
+            key={s}
+            onClick={() => setFilter(s)}
+            className={`px-2.5 py-1 rounded-full border ${
+              filter === s
+                ? 'bg-slate-800 text-white border-slate-800'
+                : 'bg-white border-slate-300'
+            }`}
+          >
+            {s === 'all' ? 'Όλοι' : STATUS_LABEL[s]}
+          </button>
+        ))}
+      </div>
+
+      {err && <p className="text-sm text-red-600 mb-2">{err}</p>}
+      {shown.length === 0 && (
+        <p className="text-sm text-slate-500">
+          Δεν υπάρχουν εγγραφές σε αυτή την κατηγορία.
+        </p>
+      )}
+
+      <ul className="space-y-2">
+        {shown.map((t) => (
+          <li
+            key={t.id}
+            className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="text-sm">
+              <div className="font-medium">
+                {t.full_name}
+                <span
+                  className={`ml-2 text-xs px-2 py-0.5 rounded-full ${
+                    STATUS_CLS[t.status] || ''
+                  }`}
+                >
+                  {STATUS_LABEL[t.status] || t.status}
+                </span>
+              </div>
+              <div className="text-slate-600">
+                {t.school} · {t.phone}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {t.document_path && (
+                <button
+                  onClick={() => openDoc(t.document_path)}
+                  className="flex items-center gap-1 text-sm text-sky-800 hover:underline"
+                >
+                  <FileText size={16} /> Βεβαίωση
+                </button>
+              )}
+              {t.status !== 'approved' && (
+                <button
+                  onClick={() => setStatus(t.id, 'approved')}
+                  className="flex items-center gap-1 text-sm bg-emerald-600 hover:bg-emerald-700 text-white rounded-md px-2.5 py-1.5"
+                >
+                  <Check size={16} /> Έγκριση
+                </button>
+              )}
+              {t.status !== 'rejected' && (
+                <button
+                  onClick={() => setStatus(t.id, 'rejected')}
+                  className="flex items-center gap-1 text-sm bg-white border border-red-300 text-red-700 hover:bg-red-50 rounded-md px-2.5 py-1.5"
+                >
+                  <X size={16} /> Απόρριψη
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function RoomsTab() {
+  const season = seasonBounds()
+  const empty = {
+    name: '',
+    description: '',
+    capacity: 2,
+    available_from: season.min,
+    available_to: season.max,
+  }
+  const [rooms, setRooms] = useState([])
+  const [f, setF] = useState(empty)
+  const [err, setErr] = useState('')
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('rooms')
+      .select('*')
+      .order('created_at', { ascending: false })
+    if (error) setErr(error.message)
+    else setRooms(data || [])
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  async function add(e) {
+    e.preventDefault()
+    setErr('')
+    if (f.available_to < f.available_from) {
+      return setErr('Η ημερομηνία λήξης είναι πριν την έναρξη.')
+    }
+    const { error } = await supabase
+      .from('rooms')
+      .insert({ ...f, capacity: Number(f.capacity) })
+    if (error) return setErr(error.message)
+    setF(empty)
+    load()
+  }
+
+  async function remove(id) {
+    if (!window.confirm('Διαγραφή δωματίου;')) return
+    const { error } = await supabase.from('rooms').delete().eq('id', id)
+    if (error) {
+      setErr('Δεν έγινε διαγραφή (ίσως υπάρχουν κρατήσεις): ' + error.message)
+    } else {
+      load()
+    }
+  }
+
+  return (
+    <section className="space-y-4">
+      <form
+        onSubmit={add}
+        className="bg-white border border-slate-200 rounded-lg p-4 grid sm:grid-cols-2 gap-3"
+      >
+        <input
+          className={inputCls}
+          placeholder="Όνομα / αριθμός δωματίου"
+          required
+          value={f.name}
+          onChange={(e) => setF({ ...f, name: e.target.value })}
+        />
+        <input
+          className={inputCls}
+          type="number"
+          min="1"
+          placeholder="Άτομα"
+          required
+          value={f.capacity}
+          onChange={(e) => setF({ ...f, capacity: e.target.value })}
+        />
+        <input
+          className={`${inputCls} sm:col-span-2`}
+          placeholder="Περιγραφή (ξενοδοχείο, τοποθεσία, παροχές)"
+          value={f.description}
+          onChange={(e) => setF({ ...f, description: e.target.value })}
+        />
+        <label className="text-xs text-slate-600">
+          Διαθέσιμο από
+          <input
+            className={`${inputCls} mt-1`}
+            type="date"
+            min={season.min}
+            max={season.max}
+            required
+            value={f.available_from}
+            onChange={(e) => setF({ ...f, available_from: e.target.value })}
+          />
+        </label>
+        <label className="text-xs text-slate-600">
+          Διαθέσιμο έως
+          <input
+            className={`${inputCls} mt-1`}
+            type="date"
+            min={season.min}
+            max={season.max}
+            required
+            value={f.available_to}
+            onChange={(e) => setF({ ...f, available_to: e.target.value })}
+          />
+        </label>
+        <button className="sm:col-span-2 flex justify-center items-center gap-1 bg-sky-800 hover:bg-sky-900 text-white rounded-md py-2 text-sm font-medium">
+          <Plus size={16} /> Προσθήκη δωματίου
+        </button>
+        {err && <p className="sm:col-span-2 text-sm text-red-600">{err}</p>}
+      </form>
+
+      {rooms.length === 0 && (
+        <p className="text-sm text-slate-500">
+          Δεν έχετε προσθέσει δωμάτια ακόμη.
+        </p>
+      )}
+
+      <ul className="space-y-2">
+        {rooms.map((r) => (
+          <li
+            key={r.id}
+            className="bg-white border border-slate-200 rounded-lg p-4 flex items-center justify-between gap-3"
+          >
+            <div className="text-sm">
+              <div className="font-medium">
+                {r.name}{' '}
+                <span className="text-slate-500 font-normal">
+                  · {r.capacity} άτομα
+                </span>
+              </div>
+              {r.description && (
+                <div className="text-slate-600">{r.description}</div>
+              )}
+              <div className="text-slate-500">
+                {fmt(r.available_from)} – {fmt(r.available_to)}
+              </div>
+            </div>
+            <button
+              onClick={() => remove(r.id)}
+              aria-label="Διαγραφή δωματίου"
+              className="text-red-600 hover:bg-red-50 p-2 rounded-md"
+            >
+              <Trash2 size={18} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function TeacherSection({ profile }) {
+  const [rooms, setRooms] = useState([])
+  const [mine, setMine] = useState([])
+  const [open, setOpen] = useState(null)
+  const [dates, setDates] = useState({ check_in: '', check_out: '' })
+  const [msg, setMsg] = useState({ type: '', text: '' })
+
+  const load = useCallback(async () => {
+    const [r, b] = await Promise.all([
+      supabase.from('rooms').select('*').order('name'),
+      supabase
+        .from('bookings')
+        .select('*, rooms(name)')
+        .eq('user_id', profile.id)
+        .order('check_in'),
+    ])
+    if (r.data) setRooms(r.data)
+    if (b.data) setMine(b.data)
+  }, [profile.id])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  async function book(room) {
+    setMsg({ type: '', text: '' })
+    const { check_in, check_out } = dates
+    if (!check_in || !check_out || check_out <= check_in) {
+      return setMsg({
+        type: 'err',
+        text: 'Η αναχώρηση πρέπει να είναι μετά την άφιξη.',
+      })
+    }
+    if (check_in < room.available_from || check_out > room.available_to) {
+      return setMsg({
+        type: 'err',
+        text: `Το δωμάτιο είναι διαθέσιμο ${fmt(room.available_from)} – ${fmt(
+          room.available_to
+        )}.`,
+      })
+    }
+
+    const { data: clash, error: cErr } = await supabase
+      .from('bookings')
+      .select('id')
+      .eq('room_id', room.id)
+      .neq('status', 'cancelled')
+      .lt('check_in', check_out)
+      .gt('check_out', check_in)
+      .limit(1)
+
+    if (cErr) return setMsg({ type: 'err', text: cErr.message })
+    if (clash?.length) {
+      return setMsg({
+        type: 'err',
+        text: 'Το δωμάτιο είναι ήδη κρατημένο για αυτές τις ημερομηνίες.',
+      })
+    }
+
+    const { error } = await supabase.from('bookings').insert({
+      room_id: room.id,
+      user_id: profile.id,
+      check_in,
+      check_out,
+      status: 'confirmed',
+    })
+    if (error) return setMsg({ type: 'err', text: error.message })
+
+    setMsg({ type: 'ok', text: 'Η κράτηση ολοκληρώθηκε.' })
+    setOpen(null)
+    setDates({ check_in: '', check_out: '' })
+    load()
+  }
+
+  async function cancel(id) {
+    if (!window.confirm('Ακύρωση κράτησης;')) return
+    await supabase
+      .from('bookings')
+      .update({ status: 'cancelled' })
+      .eq('id', id)
+    load()
+  }
+
+  const active = mine.filter((b) => b.status !== 'cancelled')
+
+  return (
+    <div className="space-y-8">
+      {msg.text && (
+        <p
+          className={`text-sm ${
+            msg.type === 'ok' ? 'text-emerald-700' : 'text-red-600'
+          }`}
+        >
+          {msg.text}
+        </p>
+      )}
+
+      <section>
+        <h2 className="font-semibold mb-2 flex items-center gap-2">
+          <CalendarCheck size={18} /> Οι κρατήσεις μου
+        </h2>
+        {active.length === 0 && (
+          <p className="text-sm text-slate-500">
+            Δεν έχετε κάνει κράτηση ακόμη.
+          </p>
+        )}
+        <ul className="space-y-2">
+          {active.map((b) => (
+            <li
+              key={b.id}
+              className="bg-white border border-slate-200 rounded-lg p-3 flex items-center justify-between text-sm"
+            >
+              <span>
+                <strong>{b.rooms?.name}</strong> · {fmt(b.check_in)} –{' '}
+                {fmt(b.check_out)}
+              </span>
+              <button
+                onClick={() => cancel(b.id)}
+                className="text-red-700 hover:underline"
+              >
+                Ακύρωση
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section>
+        <h2 className="font-semibold mb-2 flex items-center gap-2">
+          <BedDouble size={18} /> Διαθέσιμα δωμάτια
+        </h2>
+        {rooms.length === 0 && (
+          <p className="text-sm text-slate-500">
+            Προς το παρόν δεν υπάρχουν διαθέσιμα δωμάτια.
+          </p>
+        )}
+        <ul className="grid sm:grid-cols-2 gap-3">
+          {rooms.map((r) => (
+            <li
+              key={r.id}
+              className="bg-white border border-slate-200 rounded-lg p-4 text-sm"
+            >
+              <div className="font-medium">{r.name}</div>
+              {r.description && (
+                <p className="text-slate-600">{r.description}</p>
+              )}
+              <p className="text-slate-500 flex items-center gap-1 mt-1">
+                <Users size={14} /> {r.capacity} άτομα
+              </p>
+              <p className="text-slate-500">
+                {fmt(r.available_from)} – {fmt(r.available_to)}
+              </p>
+
+              {open === r.id ? (
+                <div className="mt-3 space-y-2">
+                  <label className="block text-xs text-slate-600">
+                    Άφιξη
+                    <input
+                      type="date"
+                      className={`${inputCls} mt-1`}
+                      min={r.available_from}
+                      max={r.available_to}
+                      value={dates.check_in}
+                      onChange={(e) =>
+                        setDates({ ...dates, check_in: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label className="block text-xs text-slate-600">
+                    Αναχώρηση
+                    <input
+                      type="date"
+                      className={`${inputCls} mt-1`}
+                      min={dates.check_in || r.available_from}
+                      max={r.available_to}
+                      value={dates.check_out}
+                      onChange={(e) =>
+                        setDates({ ...dates, check_out: e.target.value })
+                      }
+                    />
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => book(r)}
+                      className="flex-1 bg-sky-800 hover:bg-sky-900 text-white rounded-md py-1.5"
+                    >
+                      Επιβεβαίωση κράτησης
+                    </button>
+                    <button
+                      onClick={() => setOpen(null)}
+                      className="px-3 border border-slate-300 rounded-md"
+                    >
+                      Άκυρο
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  onClick={() => {
+                    setOpen(r.id)
+                    setMsg({ type: '', text: '' })
+                  }}
+                  className="mt-3 w-full border border-sky-800 text-sky-800 hover:bg-sky-50 rounded-md py-1.5"
+                >
+                  Κράτηση δωματίου
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   )
 }
