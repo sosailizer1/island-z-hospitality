@@ -16,7 +16,6 @@ import {
   Users,
 } from 'lucide-react'
 import { supabase } from './supabaseClient'
-import './index.css'
 
 const inputCls =
   'w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-600'
@@ -55,6 +54,24 @@ function fmt(d) {
 
 function norm(s) {
   return (s || '').trim().toLocaleLowerCase('el-GR')
+}
+
+async function uploadVerificationDoc(uid, file) {
+  if (!file) throw new Error('Επιλέξτε τη Βεβαίωση Ανάληψης Υπηρεσίας.')
+  if (file.size > 5 * 1024 * 1024) throw new Error('Το αρχείο ξεπερνά τα 5MB.')
+  if (!['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) {
+    throw new Error('Επιτρέπονται μόνο PDF, JPG ή PNG.')
+  }
+
+  const cleanName = file.name.replace(/[^\w.-]/g, '_')
+  const path = `${uid}/${Date.now()}-${cleanName}`
+
+  const { error: upErr } = await supabase.storage
+    .from('documents')
+    .upload(path, file)
+  if (upErr) throw upErr
+
+  return path
 }
 
 export default function App() {
@@ -188,13 +205,10 @@ export default function App() {
         {profile.role === 'admin' ? (
           <AdminSection />
         ) : profile.status === 'pending' ? (
-          <div className="bg-white border border-amber-200 rounded-lg p-6 text-center space-y-2 max-w-lg mx-auto">
-            <Clock className="mx-auto text-amber-600" size={28} />
-            <h2 className="font-semibold">Ο λογαριασμός σας είναι σε αναμονή</h2>
-            <p className="text-sm text-slate-600">
-              Η αίτηση και η βεβαίωσή σας βρίσκονται υπό έλεγχο από τον διαχειριστή.
-            </p>
-          </div>
+          <PendingScreen
+            profile={profile}
+            onUploaded={() => loadUser(session)}
+          />
         ) : profile.status === 'rejected' ? (
           <div className="bg-white border border-red-200 rounded-lg p-6 text-center space-y-2 max-w-lg mx-auto">
             <XCircle className="mx-auto text-red-600" size={28} />
@@ -207,6 +221,75 @@ export default function App() {
           <TeacherSection profile={profile} />
         )}
       </main>
+    </div>
+  )
+}
+
+function PendingScreen({ profile, onUploaded }) {
+  const [file, setFile] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [ok, setOk] = useState('')
+
+  async function handleUpload(e) {
+    e.preventDefault()
+    setErr('')
+    setOk('')
+    setBusy(true)
+    try {
+      const path = await uploadVerificationDoc(profile.id, file)
+      const { error } = await supabase
+        .from('profiles')
+        .update({ document_path: path })
+        .eq('id', profile.id)
+      if (error) throw error
+      setOk('Η βεβαίωση υποβλήθηκε επιτυχώς.')
+      setFile(null)
+      onUploaded()
+    } catch (error) {
+      setErr(error.message || 'Σφάλμα κατά το ανέβασμα του εγγράφου.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="bg-white border border-amber-200 rounded-lg p-6 text-center space-y-4 max-w-lg mx-auto">
+      <Clock className="mx-auto text-amber-600" size={28} />
+      <div className="space-y-1">
+        <h2 className="font-semibold">Ο λογαριασμός σας είναι σε αναμονή</h2>
+        <p className="text-sm text-slate-600">
+          {profile.document_path
+            ? 'Η αίτηση και η βεβαίωσή σας βρίσκονται υπό έλεγχο από τον διαχειριστή.'
+            : 'Επιβεβαιώσατε το email σας. Ανεβάστε τώρα τη Βεβαίωση Ανάληψης Υπηρεσίας για να ολοκληρωθεί ο έλεγχος.'}
+        </p>
+      </div>
+
+      {!profile.document_path && (
+        <form onSubmit={handleUpload} className="space-y-3 text-left">
+          <label className="flex items-center gap-2 border border-dashed border-slate-300 rounded-md px-3 py-3 text-sm text-slate-600 cursor-pointer hover:bg-slate-50">
+            <Upload size={16} className="shrink-0" />
+            <span className="truncate">
+              {file ? file.name : 'Επιλέξτε αρχείο PDF, JPG ή PNG (έως 5MB)'}
+            </span>
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              className="hidden"
+              onChange={(e) => setFile(e.target.files?.[0] || null)}
+            />
+          </label>
+          {err && <p className="text-sm text-red-600">{err}</p>}
+          {ok && <p className="text-sm text-emerald-700">{ok}</p>}
+          <button
+            disabled={busy || !file}
+            className="w-full bg-sky-800 hover:bg-sky-900 text-white rounded-md py-2 text-sm font-medium flex justify-center items-center gap-2 disabled:opacity-60"
+          >
+            {busy && <Loader2 size={16} className="animate-spin" />}
+            Υποβολή Βεβαίωσης
+          </button>
+        </form>
+      )}
     </div>
   )
 }
@@ -268,35 +351,27 @@ function AuthSection({ onDone }) {
 
       if (!data.session) {
         setInfo(
-          'Στάλθηκε email επιβεβαίωσης. Επιβεβαιώστε το email σας και κάντε σύνδεση.'
+          'Στάλθηκε email επιβεβαίωσης. Πατήστε τον σύνδεσμο στο email σας, κάντε σύνδεση και ανεβάστε τη βεβαίωσή σας.'
         )
         return
       }
 
       const uid = data.user.id
-      const cleanName = file.name.replace(/[^\w.-]/g, '_')
-      const path = `${uid}/${Date.now()}-${cleanName}`
+      const path = await uploadVerificationDoc(uid, file)
 
-      const { error: upErr } = await supabase.storage
-        .from('documents')
-        .upload(path, file)
-      if (upErr) throw upErr
-
-      const { error: profErr } = await supabase
-        .from('profiles')
-        .upsert(
-          {
-            id: uid,
-            full_name: cleanFullName,
-            phone: cleanPhone,
-            school: cleanSchool,
-            email: cleanEmail,
-            role: 'teacher',
-            status: 'pending',
-            document_path: path,
-          },
-          { onConflict: 'id' }
-        )
+      const { error: profErr } = await supabase.from('profiles').upsert(
+        {
+          id: uid,
+          full_name: cleanFullName,
+          phone: cleanPhone,
+          school: cleanSchool,
+          email: cleanEmail,
+          role: 'teacher',
+          status: 'pending',
+          document_path: path,
+        },
+        { onConflict: 'id' }
+      )
       if (profErr) throw profErr
 
       onDone()
