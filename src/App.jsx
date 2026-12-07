@@ -56,22 +56,85 @@ function norm(s) {
   return (s || '').trim().toLocaleLowerCase('el-GR')
 }
 
-async function uploadVerificationDoc(uid, file) {
-  if (!file) throw new Error('Επιλέξτε τη Βεβαίωση Ανάληψης Υπηρεσίας.')
-  if (file.size > 5 * 1024 * 1024) throw new Error('Το αρχείο ξεπερνά τα 5MB.')
+function greekToLatin(str) {
+  const map = {
+    α: 'a', β: 'v', γ: 'g', δ: 'd', ε: 'e', ζ: 'z', η: 'i', θ: 'th',
+    ι: 'i', κ: 'k', λ: 'l', μ: 'm', ν: 'n', ξ: 'x', ο: 'o', π: 'p',
+    ρ: 'r', σ: 's', ς: 's', τ: 't', υ: 'y', φ: 'f', χ: 'ch', ψ: 'ps', ω: 'o',
+    ά: 'a', έ: 'e', ή: 'i', ί: 'i', ό: 'o', ύ: 'y', ώ: 'o', ϊ: 'i', ϋ: 'y', ΐ: 'i', ΰ: 'y',
+  }
+  return str
+    .toLowerCase()
+    .split('')
+    .map((ch) => map[ch] ?? ch)
+    .join('')
+    .replace(/[^a-z0-9.-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+}
+
+function makeSafeStorageName(originalName) {
+  const lastDot = originalName.lastIndexOf('.')
+  const rawBase = lastDot > 0 ? originalName.slice(0, lastDot) : originalName
+  const rawExt = lastDot > 0 ? originalName.slice(lastDot + 1) : ''
+  const safeBase = greekToLatin(rawBase) || 'engrafo'
+  const safeExt = greekToLatin(rawExt)
+  return safeExt ? `${safeBase}.${safeExt}` : safeBase
+}
+
+function validateDocFile(file) {
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error(`Το αρχείο "${file.name}" ξεπερνά τα 5MB.`)
+  }
   if (!['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) {
-    throw new Error('Επιτρέπονται μόνο PDF, JPG ή PNG.')
+    throw new Error(
+      `Το αρχείο "${file.name}" δεν υποστηρίζεται. Επιτρέπονται μόνο PDF, JPG ή PNG.`
+    )
+  }
+}
+
+async function uploadVerificationDocs(uid, files) {
+  const list = Array.from(files || []).filter(Boolean)
+  if (!list.length) {
+    throw new Error('Επιλέξτε τουλάχιστον ένα έγγραφο (PDF, JPG ή PNG).')
+  }
+  list.forEach(validateDocFile)
+
+  const uploaded = []
+  for (let i = 0; i < list.length; i += 1) {
+    const file = list[i]
+    const safeName = makeSafeStorageName(file.name)
+    const path = `${uid}/${Date.now()}-${i}-${safeName}`
+
+    const { error: upErr } = await supabase.storage
+      .from('documents')
+      .upload(path, file)
+    if (upErr) throw upErr
+
+    uploaded.push({
+      name: file.name,
+      path,
+      uploaded_at: new Date().toISOString(),
+    })
   }
 
-  const cleanName = file.name.replace(/[^\w.-]/g, '_')
-  const path = `${uid}/${Date.now()}-${cleanName}`
+  return uploaded
+}
 
-  const { error: upErr } = await supabase.storage
-    .from('documents')
-    .upload(path, file)
-  if (upErr) throw upErr
-
-  return path
+function getProfileDocs(profile) {
+  if (Array.isArray(profile?.documents) && profile.documents.length > 0) {
+    return profile.documents
+  }
+  if (profile?.document_path) {
+    const parts = profile.document_path.split('/')
+    return [
+      {
+        name: parts[parts.length - 1] || 'Βεβαίωση',
+        path: profile.document_path,
+      },
+    ]
+  }
+  return []
 }
 
 export default function App() {
@@ -226,10 +289,12 @@ export default function App() {
 }
 
 function PendingScreen({ profile, onUploaded }) {
-  const [file, setFile] = useState(null)
+  const [files, setFiles] = useState([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [ok, setOk] = useState('')
+
+  const existingDocs = getProfileDocs(profile)
 
   async function handleUpload(e) {
     e.preventDefault()
@@ -237,17 +302,28 @@ function PendingScreen({ profile, onUploaded }) {
     setOk('')
     setBusy(true)
     try {
-      const path = await uploadVerificationDoc(profile.id, file)
+      const newlyUploaded = await uploadVerificationDocs(profile.id, files)
+      const mergedDocs = [...existingDocs, ...newlyUploaded]
+      const latestPath = mergedDocs[mergedDocs.length - 1]?.path || null
+
       const { error } = await supabase
         .from('profiles')
-        .update({ document_path: path })
+        .update({
+          documents: mergedDocs,
+          document_path: latestPath,
+        })
         .eq('id', profile.id)
       if (error) throw error
-      setOk('Η βεβαίωση υποβλήθηκε επιτυχώς.')
-      setFile(null)
+
+      setOk(
+        newlyUploaded.length > 1
+          ? `Υποβλήθηκαν ${newlyUploaded.length} έγγραφα επιτυχώς.`
+          : 'Το έγγραφο υποβλήθηκε επιτυχώς.'
+      )
+      setFiles([])
       onUploaded()
     } catch (error) {
-      setErr(error.message || 'Σφάλμα κατά το ανέβασμα του εγγράφου.')
+      setErr(error.message || 'Σφάλμα κατά το ανέβασμα των εγγράφων.')
     } finally {
       setBusy(false)
     }
@@ -259,37 +335,54 @@ function PendingScreen({ profile, onUploaded }) {
       <div className="space-y-1">
         <h2 className="font-semibold">Ο λογαριασμός σας είναι σε αναμονή</h2>
         <p className="text-sm text-slate-600">
-          {profile.document_path
-            ? 'Η αίτηση και η βεβαίωσή σας βρίσκονται υπό έλεγχο από τον διαχειριστή.'
-            : 'Επιβεβαιώσατε το email σας. Ανεβάστε τώρα τη Βεβαίωση Ανάληψης Υπηρεσίας για να ολοκληρωθεί ο έλεγχος.'}
+          {existingDocs.length > 0
+            ? 'Η αίτηση και τα έγγραφά σας βρίσκονται υπό έλεγχο. Μπορείτε να προσθέσετε και επιπλέον έγγραφο αν χρειαστεί.'
+            : 'Επιβεβαιώσατε το email σας. Ανεβάστε τη Βεβαίωση Ανάληψης Υπηρεσίας (ή περισσότερα έγγραφα) για έλεγχο.'}
         </p>
       </div>
 
-      {!profile.document_path && (
-        <form onSubmit={handleUpload} className="space-y-3 text-left">
-          <label className="flex items-center gap-2 border border-dashed border-slate-300 rounded-md px-3 py-3 text-sm text-slate-600 cursor-pointer hover:bg-slate-50">
-            <Upload size={16} className="shrink-0" />
-            <span className="truncate">
-              {file ? file.name : 'Επιλέξτε αρχείο PDF, JPG ή PNG (έως 5MB)'}
-            </span>
-            <input
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png"
-              className="hidden"
-              onChange={(e) => setFile(e.target.files?.[0] || null)}
-            />
-          </label>
-          {err && <p className="text-sm text-red-600">{err}</p>}
-          {ok && <p className="text-sm text-emerald-700">{ok}</p>}
-          <button
-            disabled={busy || !file}
-            className="w-full bg-sky-800 hover:bg-sky-900 text-white rounded-md py-2 text-sm font-medium flex justify-center items-center gap-2 disabled:opacity-60"
-          >
-            {busy && <Loader2 size={16} className="animate-spin" />}
-            Υποβολή Βεβαίωσης
-          </button>
-        </form>
+      {existingDocs.length > 0 && (
+        <div className="text-left bg-slate-50 border border-slate-200 rounded-md p-3 space-y-1">
+          <div className="text-xs font-medium text-slate-700">
+            Υποβληθέντα έγγραφα ({existingDocs.length}):
+          </div>
+          <ul className="text-xs text-slate-600 space-y-1">
+            {existingDocs.map((d, idx) => (
+              <li key={d.path || idx} className="flex items-center gap-1.5">
+                <FileText size={14} className="text-sky-800 shrink-0" />
+                <span className="truncate">{d.name}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
+
+      <form onSubmit={handleUpload} className="space-y-3 text-left">
+        <label className="flex items-center gap-2 border border-dashed border-slate-300 rounded-md px-3 py-3 text-sm text-slate-600 cursor-pointer hover:bg-slate-50">
+          <Upload size={16} className="shrink-0" />
+          <span className="truncate">
+            {files.length
+              ? files.map((f) => f.name).join(', ')
+              : 'Επιλέξτε ένα ή περισσότερα αρχεία PDF, JPG ή PNG (έως 5MB)'}
+          </span>
+          <input
+            type="file"
+            multiple
+            accept=".pdf,.jpg,.jpeg,.png"
+            className="hidden"
+            onChange={(e) => setFiles(Array.from(e.target.files || []))}
+          />
+        </label>
+        {err && <p className="text-sm text-red-600">{err}</p>}
+        {ok && <p className="text-sm text-emerald-700">{ok}</p>}
+        <button
+          disabled={busy || files.length === 0}
+          className="w-full bg-sky-800 hover:bg-sky-900 text-white rounded-md py-2 text-sm font-medium flex justify-center items-center gap-2 disabled:opacity-60"
+        >
+          {busy && <Loader2 size={16} className="animate-spin" />}
+          {existingDocs.length > 0 ? 'Προσθήκη Εγγράφων' : 'Υποβολή Βεβαίωσης'}
+        </button>
+      </form>
     </div>
   )
 }
@@ -306,7 +399,7 @@ function AuthSection({ onDone }) {
     phone: '',
     school: '',
   })
-  const [file, setFile] = useState(null)
+  const [files, setFiles] = useState([])
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
 
   async function submit(e) {
@@ -325,11 +418,10 @@ function AuthSection({ onDone }) {
         return
       }
 
-      if (!file) throw new Error('Ανεβάστε τη Βεβαίωση Ανάληψης Υπηρεσίας.')
-      if (file.size > 5 * 1024 * 1024) throw new Error('Το αρχείο ξεπερνά τα 5MB.')
-      if (!['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) {
-        throw new Error('Επιτρέπονται μόνο PDF, JPG ή PNG.')
+      if (!files.length) {
+        throw new Error('Ανεβάστε τη Βεβαίωση Ανάληψης Υπηρεσίας.')
       }
+      files.forEach(validateDocFile)
 
       const cleanFullName = f.full_name.trim()
       const cleanPhone = f.phone.trim()
@@ -351,13 +443,14 @@ function AuthSection({ onDone }) {
 
       if (!data.session) {
         setInfo(
-          'Στάλθηκε email επιβεβαίωσης. Πατήστε τον σύνδεσμο στο email σας, κάντε σύνδεση και ανεβάστε τη βεβαίωσή σας.'
+          'Στάλθηκε email επιβεβαίωσης. Πατήστε τον σύνδεσμο στο email σας, κάντε σύνδεση και ανεβάστε τα έγγραφά σας.'
         )
         return
       }
 
       const uid = data.user.id
-      const path = await uploadVerificationDoc(uid, file)
+      const uploadedDocs = await uploadVerificationDocs(uid, files)
+      const latestPath = uploadedDocs[uploadedDocs.length - 1]?.path || null
 
       const { error: profErr } = await supabase.from('profiles').upsert(
         {
@@ -368,7 +461,8 @@ function AuthSection({ onDone }) {
           email: cleanEmail,
           role: 'teacher',
           status: 'pending',
-          document_path: path,
+          documents: uploadedDocs,
+          document_path: latestPath,
         },
         { onConflict: 'id' }
       )
@@ -461,18 +555,21 @@ function AuthSection({ onDone }) {
         {mode === 'register' && (
           <div className="space-y-1">
             <span className="block text-xs text-slate-600">
-              Βεβαίωση Ανάληψης Υπηρεσίας (έως 5MB)
+              Βεβαίωση Ανάληψης Υπηρεσίας (έως 5MB ανά αρχείο)
             </span>
             <label className="flex items-center gap-2 border border-dashed border-slate-300 rounded-md px-3 py-3 text-sm text-slate-600 cursor-pointer hover:bg-slate-50">
               <Upload size={16} className="shrink-0" />
               <span className="truncate">
-                {file ? file.name : 'Επιλέξτε αρχείο PDF, JPG ή PNG'}
+                {files.length
+                  ? files.map((item) => item.name).join(', ')
+                  : 'Επιλέξτε ένα ή περισσότερα αρχεία PDF, JPG ή PNG'}
               </span>
               <input
                 type="file"
+                multiple
                 accept=".pdf,.jpg,.jpeg,.png"
                 className="hidden"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                onChange={(e) => setFiles(Array.from(e.target.files || []))}
               />
             </label>
           </div>
@@ -604,63 +701,79 @@ function TeachersTab() {
       )}
 
       <ul className="space-y-2">
-        {shown.map((t) => (
-          <li
-            key={t.id}
-            className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3"
-          >
-            <div className="text-sm space-y-0.5">
-              <div className="font-medium">
-                {t.full_name || t.email || 'Εκπαιδευτικός'}
-                <span
-                  className={`ml-2 text-xs px-2 py-0.5 rounded-full ${
-                    STATUS_CLS[t.status] || ''
-                  }`}
-                >
-                  {STATUS_LABEL[t.status] || t.status}
-                </span>
-              </div>
-              <div className="text-slate-600">
-                Σχολείο: <strong>{t.school || '—'}</strong> · Τηλέφωνο:{' '}
-                <strong>{t.phone || '—'}</strong>
-              </div>
-              {t.email && (
-                <div className="text-xs text-slate-500">Email: {t.email}</div>
-              )}
-              <div className="text-xs text-slate-500">
-                Έγγραφο:{' '}
-                {t.document_path ? t.document_path : 'Δεν έχει υποβληθεί έγγραφο'}
-              </div>
-            </div>
+        {shown.map((t) => {
+          const docs = getProfileDocs(t)
+          return (
+            <li
+              key={t.id}
+              className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-start justify-between gap-3"
+            >
+              <div className="text-sm space-y-1">
+                <div className="font-medium">
+                  {t.full_name || t.email || 'Εκπαιδευτικός'}
+                  <span
+                    className={`ml-2 text-xs px-2 py-0.5 rounded-full ${
+                      STATUS_CLS[t.status] || ''
+                    }`}
+                  >
+                    {STATUS_LABEL[t.status] || t.status}
+                  </span>
+                </div>
+                <div className="text-slate-600">
+                  Σχολείο: <strong>{t.school || '—'}</strong> · Τηλέφωνο:{' '}
+                  <strong>{t.phone || '—'}</strong>
+                </div>
+                {t.email && (
+                  <div className="text-xs text-slate-500">Email: {t.email}</div>
+                )}
 
-            <div className="flex items-center gap-2">
-              {t.document_path && (
-                <button
-                  onClick={() => openDoc(t.document_path)}
-                  className="flex items-center gap-1 text-sm text-sky-800 hover:underline px-2 py-1"
-                >
-                  <FileText size={16} /> Βεβαίωση
-                </button>
-              )}
-              {t.status !== 'approved' && (
-                <button
-                  onClick={() => setStatus(t.id, 'approved')}
-                  className="flex items-center gap-1 text-sm bg-emerald-600 hover:bg-emerald-700 text-white rounded-md px-2.5 py-1.5"
-                >
-                  <Check size={16} /> Έγκριση
-                </button>
-              )}
-              {t.status !== 'rejected' && (
-                <button
-                  onClick={() => setStatus(t.id, 'rejected')}
-                  className="flex items-center gap-1 text-sm bg-white border border-red-300 text-red-700 hover:bg-red-50 rounded-md px-2.5 py-1.5"
-                >
-                  <X size={16} /> Απόρριψη
-                </button>
-              )}
-            </div>
-          </li>
-        ))}
+                {docs.length === 0 ? (
+                  <div className="text-xs text-slate-500">
+                    Έγγραφα: Δεν έχει υποβληθεί έγγραφο
+                  </div>
+                ) : (
+                  <div className="pt-1 space-y-1">
+                    <div className="text-xs text-slate-500">
+                      Υποβληθέντα έγγραφα ({docs.length}):
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {docs.map((doc, idx) => (
+                        <button
+                          key={doc.path || idx}
+                          type="button"
+                          onClick={() => openDoc(doc.path)}
+                          className="inline-flex items-center gap-1 text-xs bg-sky-50 text-sky-900 border border-sky-200 hover:bg-sky-100 rounded-md px-2.5 py-1"
+                        >
+                          <FileText size={14} />
+                          <span>{doc.name || `Έγγραφο ${idx + 1}`}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {t.status !== 'approved' && (
+                  <button
+                    onClick={() => setStatus(t.id, 'approved')}
+                    className="flex items-center gap-1 text-sm bg-emerald-600 hover:bg-emerald-700 text-white rounded-md px-2.5 py-1.5"
+                  >
+                    <Check size={16} /> Έγκριση
+                  </button>
+                )}
+                {t.status !== 'rejected' && (
+                  <button
+                    onClick={() => setStatus(t.id, 'rejected')}
+                    className="flex items-center gap-1 text-sm bg-white border border-red-300 text-red-700 hover:bg-red-50 rounded-md px-2.5 py-1.5"
+                  >
+                    <X size={16} /> Απόρριψη
+                  </button>
+                )}
+              </div>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )
