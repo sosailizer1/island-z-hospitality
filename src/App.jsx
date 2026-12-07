@@ -53,6 +53,10 @@ function fmt(d) {
   })
 }
 
+function norm(s) {
+  return (s || '').trim().toLocaleLowerCase('el-GR')
+}
+
 export default function App() {
   const [session, setSession] = useState(null)
   const [profile, setProfile] = useState(null)
@@ -563,6 +567,7 @@ function TeachersTab() {
 function RoomsTab() {
   const season = seasonBounds()
   const empty = {
+    hotel_name: '',
     name: '',
     description: '',
     capacity: '',
@@ -588,15 +593,40 @@ function RoomsTab() {
     load()
   }, [load])
 
+  function isDuplicate(hotelName, roomName, ignoreId = null) {
+    const targetHotel = norm(hotelName)
+    const targetRoom = norm(roomName)
+    return rooms.some(
+      (r) =>
+        r.id !== ignoreId &&
+        norm(r.hotel_name) === targetHotel &&
+        norm(r.name) === targetRoom
+    )
+  }
+
   async function add(e) {
     e.preventDefault()
     setErr('')
     if (f.available_to < f.available_from) {
       return setErr('Η ημερομηνία λήξης είναι πριν την έναρξη.')
     }
-    const { error } = await supabase
-      .from('rooms')
-      .insert({ ...f, capacity: Number(f.capacity) })
+    const cleanHotel = f.hotel_name.trim()
+    const cleanRoom = f.name.trim()
+    if (isDuplicate(cleanHotel, cleanRoom)) {
+      return setErr(
+        `Διπλότυπη εγγραφή: Το δωμάτιο "${cleanRoom}" υπάρχει ήδη στο ξενοδοχείο "${cleanHotel}".`
+      )
+    }
+
+    const { error } = await supabase.from('rooms').insert({
+      hotel_name: cleanHotel,
+      name: cleanRoom,
+      room_number: cleanRoom,
+      description: f.description.trim(),
+      capacity: Number(f.capacity),
+      available_from: f.available_from,
+      available_to: f.available_to,
+    })
     if (error) return setErr(error.message)
     setF(empty)
     load()
@@ -606,6 +636,7 @@ function RoomsTab() {
     setErr('')
     setEditingId(room.id)
     setEditF({
+      hotel_name: room.hotel_name || '',
       name: room.name || '',
       description: room.description || '',
       capacity: room.capacity ?? '',
@@ -620,11 +651,21 @@ function RoomsTab() {
     if (editF.available_to < editF.available_from) {
       return setErr('Η ημερομηνία λήξης είναι πριν την έναρξη.')
     }
+    const cleanHotel = editF.hotel_name.trim()
+    const cleanRoom = editF.name.trim()
+    if (isDuplicate(cleanHotel, cleanRoom, id)) {
+      return setErr(
+        `Διπλότυπη εγγραφή: Το δωμάτιο "${cleanRoom}" υπάρχει ήδη στο ξενοδοχείο "${cleanHotel}".`
+      )
+    }
+
     const { error } = await supabase
       .from('rooms')
       .update({
-        name: editF.name,
-        description: editF.description,
+        hotel_name: cleanHotel,
+        name: cleanRoom,
+        room_number: cleanRoom,
+        description: editF.description.trim(),
         capacity: Number(editF.capacity),
         available_from: editF.available_from,
         available_to: editF.available_to,
@@ -652,6 +693,17 @@ function RoomsTab() {
         onSubmit={add}
         className="bg-white border border-slate-200 rounded-lg p-4 grid sm:grid-cols-2 gap-3"
       >
+        <label className="text-xs text-slate-600 sm:col-span-2">
+          Όνομα ξενοδοχείου
+          <input
+            className={`${inputCls} mt-1`}
+            placeholder="π.χ. Ξενοδοχείο Ακρόπολις ή Mare Studios"
+            required
+            value={f.hotel_name}
+            onChange={(e) => setF({ ...f, hotel_name: e.target.value })}
+          />
+        </label>
+
         <label className="text-xs text-slate-600">
           Όνομα / αριθμός δωματίου
           <input
@@ -677,10 +729,10 @@ function RoomsTab() {
         </label>
 
         <label className="text-xs text-slate-600 sm:col-span-2">
-          Περιγραφή δωματίου
+          Περιγραφή δωματίου (τοποθεσία, παροχές)
           <input
             className={`${inputCls} mt-1`}
-            placeholder="π.χ. Ξενοδοχείο Ακρόπολις, Κέντρο, Wi-Fi, A/C, κουζινάκι"
+            placeholder="π.χ. Κέντρο, 1ος όροφος, Wi-Fi, A/C, κουζινάκι"
             value={f.description}
             onChange={(e) => setF({ ...f, description: e.target.value })}
           />
@@ -735,6 +787,19 @@ function RoomsTab() {
                 onSubmit={(e) => saveEdit(e, r.id)}
                 className="grid sm:grid-cols-2 gap-3"
               >
+                <label className="text-xs text-slate-600 sm:col-span-2">
+                  Όνομα ξενοδοχείου
+                  <input
+                    className={`${inputCls} mt-1`}
+                    placeholder="π.χ. Ξενοδοχείο Ακρόπολις ή Mare Studios"
+                    required
+                    value={editF.hotel_name}
+                    onChange={(e) =>
+                      setEditF({ ...editF, hotel_name: e.target.value })
+                    }
+                  />
+                </label>
+
                 <label className="text-xs text-slate-600">
                   Όνομα / αριθμός δωματίου
                   <input
@@ -764,10 +829,10 @@ function RoomsTab() {
                 </label>
 
                 <label className="text-xs text-slate-600 sm:col-span-2">
-                  Περιγραφή δωματίου
+                  Περιγραφή δωματίου (τοποθεσία, παροχές)
                   <input
                     className={`${inputCls} mt-1`}
-                    placeholder="π.χ. Ξενοδοχείο Ακρόπολις, Κέντρο, Wi-Fi, A/C, κουζινάκι"
+                    placeholder="π.χ. Κέντρο, 1ος όροφος, Wi-Fi, A/C, κουζινάκι"
                     value={editF.description}
                     onChange={(e) =>
                       setEditF({ ...editF, description: e.target.value })
@@ -824,6 +889,11 @@ function RoomsTab() {
             ) : (
               <div className="flex items-center justify-between gap-3">
                 <div className="text-sm">
+                  {r.hotel_name && (
+                    <div className="text-xs font-semibold text-sky-800">
+                      {r.hotel_name}
+                    </div>
+                  )}
                   <div className="font-medium">
                     {r.name}{' '}
                     <span className="text-slate-500 font-normal">
@@ -872,10 +942,10 @@ function TeacherSection({ profile }) {
 
   const load = useCallback(async () => {
     const [r, b] = await Promise.all([
-      supabase.from('rooms').select('*').order('name'),
+      supabase.from('rooms').select('*').order('hotel_name').order('name'),
       supabase
         .from('bookings')
-        .select('*, rooms(name)')
+        .select('*, rooms(name, hotel_name)')
         .eq('user_id', profile.id)
         .order('check_in'),
     ])
@@ -976,6 +1046,7 @@ function TeacherSection({ profile }) {
               className="bg-white border border-slate-200 rounded-lg p-3 flex items-center justify-between text-sm"
             >
               <span>
+                {b.rooms?.hotel_name ? `${b.rooms.hotel_name} · ` : ''}
                 <strong>{b.rooms?.name}</strong> · {fmt(b.check_in)} –{' '}
                 {fmt(b.check_out)}
               </span>
@@ -1005,6 +1076,11 @@ function TeacherSection({ profile }) {
               key={r.id}
               className="bg-white border border-slate-200 rounded-lg p-4 text-sm"
             >
+              {r.hotel_name && (
+                <div className="text-xs font-semibold text-sky-800">
+                  {r.hotel_name}
+                </div>
+              )}
               <div className="font-medium">{r.name}</div>
               {r.description && (
                 <p className="text-slate-600">{r.description}</p>
